@@ -103,7 +103,7 @@ function setBars(rows, keepView) {
   $('load').style.display = 'none';
 }
 function onKline(t, o, h, l, c) {   // t — sham ochilish vaqti (soniya)
-  if (!bars.length) return; const last = bars[bars.length - 1];
+  if (!bars.length || mktClosed() || !keepBar(t, tfSec())) return; const last = bars[bars.length - 1];
   if (t > last.time) { const nb = { time: t, open: o, high: h, low: l, close: c }; bars.push(nb); cs.update(nb); calcInd(); strat(); }
   else if (t === last.time) { last.open = o; last.high = h; last.low = l; last.close = c; cs.update(last); if (!(onKline.n = (onKline.n || 0) + 1) || onKline.n % 3 === 0) calcInd(); }
   $('px').textContent = fmt(c);
@@ -205,15 +205,22 @@ async function getK(i, iv, limit) {
 }
 let OFS = +store.get('ofs', 0) || 0, rawBid = 0;   // Exness - Binance farqi (USD)
 const rowsOf = j => j.map(x => [x[0] / 1000, +x[1] + OFS, +x[2] + OFS, +x[3] + OFS, +x[4] + OFS]);
+// Oltin bozori (Exness XAUUSD) dam olish kunlari yopiq: juma 21:00 UTC dan yakshanba 23:00 UTC gacha.
+// Binance esa 24/7 ishlaydi — shu vaqtdagi harakat grafikdan olib tashlanadi, narx Exness'dagidek to'xtab turadi.
+function closedAt(t) { const d = new Date(t * 1000), w = d.getUTCDay(), h = d.getUTCHours(); return w === 6 || (w === 5 && h >= 21) || (w === 0 && h < 23); }
+function keepBar(t, sec) { if (sec >= 604800) return true; if (sec >= 86400) { const w = new Date(t * 1000).getUTCDay(); return w !== 6 && w !== 0; } return !closedAt(t) || !closedAt(t + sec - 1); }
+const filt = (rows, sec) => rows.filter(r => keepBar(Math.round(r[0]), sec));
+let spotStale = false;   // bayram kunlari: spot narx 20 daqiqadan beri yangilanmagan bo'lsa — bozor yopiq
+const mktClosed = () => closedAt(Date.now() / 1000) || spotStale;
 async function load() {
   const g = ++gen; stopLive(); let err = '';
   for (let k = 0; k < SRC.length; k++) { const i = (srcI + k) % SRC.length;
-    try { const j = await getK(i, IV[tf], 1500); if (g !== gen) return; srcI = i; store.set('src', i); setBars(rowsOf(j), false); $('src').textContent = 'Manba: ' + SRC[i].name;  live(g); h4(); return; }
+    try { const j = await getK(i, IV[tf], 1500); if (g !== gen) return; srcI = i; store.set('src', i); setBars(filt(rowsOf(j), tfSec()), false); $('src').textContent = 'Manba: ' + SRC[i].name;  live(g); h4(); return; }
     catch (e) { err = e.message; } }
   $('load').style.display = 'flex'; $('load').textContent = 'Narx manbai ochilmadi (' + err + '). Internet yoki VPN ni tekshiring — 15 soniyadan keyin qayta urinaman.'; status(false);
   setTimeout(() => { if (g === gen) load(); }, 15000);
 }
-function setBook(b, a) { if (!(b > 0 && a > 0)) return; rawBid = b; rawAsk = a; bid = b + OFS; ask = a + OFS; if (!setBook.once) { setBook.once = 1; setTimeout(syncSpot, 0); } $('bidv').textContent = fmt(bid, 2); $('askv').textContent = fmt(ask, 2); ofsLabel(); }
+function setBook(b, a) { if (!(b > 0 && a > 0) || mktClosed()) return; rawBid = b; rawAsk = a; bid = b + OFS; ask = a + OFS; if (!setBook.once) { setBook.once = 1; setTimeout(syncSpot, 0); } $('bidv').textContent = fmt(bid, 2); $('askv').textContent = fmt(ask, 2); ofsLabel(); }
 function stopLive() { if (ws) { try { ws.onclose = null; ws.close(); } catch (_) { } ws = null; } clearInterval(pollT); pollT = null; }
 function live(g) {
   const S = SRC[srcI], iv = IV[tf];
@@ -233,6 +240,7 @@ function pollLive(g) {   // WebSocket ishlamasa: har 3 soniyada oxirgi 2 sham
 }
 function status(ok) {
   const i = document.querySelector('#conn i'), s = document.querySelector('#conn span'), fresh = Date.now() - lastMsg < 15000;
+  if (mktClosed()) { i.style.background = '#6e7681'; s.textContent = 'bozor yopiq (dam olish)'; return; }
   i.style.background = ok && fresh ? '#3fb950' : fresh ? '#d29922' : '#f85149'; s.textContent = ok && fresh ? (ws ? 'jonli' : 'jonli (3 s)') : 'aloqa yo\'q';
 }
 setInterval(() => status(Date.now() - lastMsg < 15000), 5000);
@@ -290,7 +298,7 @@ function stBox() {
 }
 async function h4() {   // boshqa taymfreymda turganda ham H4 strategiya holati ko'rinsin
   if (tf === '240' || Date.now() - h4At < 300000) return;
-  try { const j = await getK(srcI, '4h', 1500); const B = rowsOf(j).map(r => ({ time: Math.round(r[0]), open: +r[1], high: +r[2], low: +r[3], close: +r[4] })); stH4 = runStrategy(B); h4At = Date.now(); stBox(); } catch (_) { }
+  try { const j = await getK(srcI, '4h', 1500); const B = filt(rowsOf(j), 14400).map(r => ({ time: Math.round(r[0]), open: +r[1], high: +r[2], low: +r[3], close: +r[4] })); stH4 = runStrategy(B); h4At = Date.now(); stBox(); } catch (_) { }
 }
 setInterval(h4, 60000);
 // ---------------- Exness'ga avtomatik moslash: oltinning spot narxi (gold-api.com) bilan Binance farqi har daqiqada o'lchanadi
@@ -303,10 +311,13 @@ function applyOfs(v) { const d = Math.round((v - OFS) * 1000) / 1000; if (Math.a
   if (bid > 0) { bid += d; ask += d; $('bidv').textContent = fmt(bid, 2); $('askv').textContent = fmt(ask, 2); } ofsLabel(); }
 async function syncSpot() {
   try { const r = await fetch('https://api.gold-api.com/price/XAU', { cache: 'no-store' }); if (!r.ok) return; const j = await r.json(), spot = +j.price, upd = Date.parse(j.updatedAt);
+    if (spot > 0 && upd > 0) { const was = spotStale; spotStale = Date.now() - upd > 20 * 60000; if (was !== spotStale) status(true); }
     if (!(spot > 0) || !(Date.now() - upd < 10 * 60000)) return;   // spot eskirgan (bozor yopiq) — farq o'zgarmaydi
     const raw = rawBid > 0 && rawAsk > 0 ? (rawBid + rawAsk) / 2 : rawLast; if (!(raw > 0)) return;
     const target = spot - raw; if (Math.abs(target) > 60) return;
-    applyOfs(store.get('ofsInit', false) ? OFS + 0.3 * (target - OFS) : target); store.set('ofsInit', true);
+    if (closedAt(Date.now() / 1000)) return;
+    const gap = Date.now() - (+store.get('ofsAt', 0) || 0) > 30 * 60000;
+    applyOfs(store.get('ofsInit', false) && !gap ? OFS + 0.3 * (target - OFS) : target); store.set('ofsInit', true); store.set('ofsAt', Date.now());
   } catch (_) { }
 }
 setInterval(syncSpot, 60000); setTimeout(syncSpot, 8000);
