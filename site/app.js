@@ -101,6 +101,7 @@ function setBars(rows, keepView) {
   const first = !bars.length; bars = nb; cs.setData(bars); calcInd(); strat();
   if (first || !keepView) { const n = bars.length; chart.timeScale().setVisibleLogicalRange({ from: n - Math.min(n, sec >= 86400 ? 90 : 110), to: n + 5 }); }
   $('load').style.display = 'none';
+  if (mktClosed()) { const c = bars[bars.length - 1].close; $('px').textContent = fmt(c); $('bidv').textContent = fmt(c, 2); $('chg').textContent = ''; }
 }
 function onKline(t, o, h, l, c) {   // t — sham ochilish vaqti (soniya)
   if (!bars.length || mktClosed() || !keepBar(t, tfSec())) return; const last = bars[bars.length - 1];
